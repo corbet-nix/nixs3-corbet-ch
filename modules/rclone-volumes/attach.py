@@ -29,10 +29,10 @@ def die(msg, code=1):
     sys.exit(code)
 
 
-def mounts_at(target):
-    """the file system types mounted at target, bottom first (this process' mount namespace)"""
+def mounts_at(target, mountinfo="/proc/self/mountinfo", dir_fd=None):
+    """the file system types mounted at target, bottom first, in the mount namespace that MOUNTINFO describes (default: this process')"""
     found = []
-    with open("/proc/self/mountinfo") as f:
+    with open(os.open(mountinfo, os.O_RDONLY | os.O_CLOEXEC, dir_fd=dir_fd)) as f:
         for line in f:
             p = line.split()
             if p[4] == target:
@@ -52,6 +52,10 @@ def main(argv):
     fd = libc.syscall(SYS_OPEN_TREE, AT_FDCWD, source.encode(), OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC | AT_RECURSIVE)
     if fd < 0:
         die(f"open_tree {source}: {os.strerror(ctypes.get_errno())}")
+    # The host's /proc, kept open across setns: the container's own /proc belongs to its PID namespace, in which this process has no entry, so
+    # /proc/self does not exist there (srv 2026-12-08: FileNotFoundError on /proc/self/mountinfo). The container's mount table is read as
+    # /proc/<its init>/mountinfo of the host's /proc instead, which shows the init's (= the container's) mount namespace.
+    host_proc = os.open("/proc", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     os.setns(os.open(f"/proc/{pid}/ns/mnt", os.O_RDONLY | os.O_CLOEXEC), os.CLONE_NEWNS)
     os.chdir("/")
     try:
@@ -61,7 +65,7 @@ def main(argv):
     if have == want:
         print(f"attach: {target} in pid {pid}'s namespace is already the current mount")
         return
-    stack = mounts_at(target)
+    stack = mounts_at(target, f"{pid}/mountinfo", dir_fd=host_proc)
     if any(not t.startswith("fuse") for t in stack):
         die(f"{target} in the container holds a non-FUSE mount ({', '.join(stack)}): refusing to touch it")
     for _ in stack:
