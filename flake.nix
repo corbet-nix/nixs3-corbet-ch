@@ -14,8 +14,18 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
+      lib = nixpkgs.lib;
     in
     {
-      packages.${system}.seaweedfs-cw = pkgs.callPackage ./pkgs/seaweedfs-cw { inherit cswd; };
+      packages.${system} = {
+        seaweedfs-cw = pkgs.callPackage ./pkgs/seaweedfs-cw { inherit cswd; };
+        # rclone >= 1.76.0 (nixpkgs' own once it ships that), the floor of the rclone volumes
+        rclone = pkgs.callPackage ./pkgs/rclone { };
+      };
+
+      # S3 buckets (optionally rclone crypt) mounted as permanent read-write volumes: modules/rclone-volumes/default.nix
+      nixosModules.rclone-volumes = ./modules/rclone-volumes;
+
+      checks.${system} = import ./checks { inherit pkgs lib nixpkgs self; };
     };
 }
