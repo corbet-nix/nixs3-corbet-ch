@@ -20,7 +20,7 @@ All outputs target `x86_64-linux`.
 | `packages.x86_64-linux.rclone` | rclone, at least 1.76.0 (see below). |
 | `nixosModules.rclone-volumes` | The volumes module described in this document. |
 | `systemManagerModules.rclone-volumes` | The same module file for a distro host managed by [system-manager](https://github.com/numtide/system-manager); see [Other planes](#other-planes). |
-| `checks.x86_64-linux.*` | The five checks described under [Checks and tests](#checks-and-tests). |
+| `checks.x86_64-linux.*` | The checks described under [Checks and tests](#checks-and-tests). |
 
 ## Packages
 
@@ -50,6 +50,17 @@ derivation is already at version 1.76.0 or later. Otherwise it overrides
 nixpkgs' derivation with the 1.76.0 source, `vendorHash` and version stamp;
 the remaining build flags stay nixpkgs' own. 1.76.0 is the module's floor
 because it fixed uploads never starting while a dirty file keeps being read.
+
+Either way the build carries `pkgs/rclone/s3-no-overwrite.patch` (20 lines of
+`backend/s3/s3.go`) and the attribute `supportsNoOverwrite`. The patch adds the
+s3 remote option `no_overwrite`: a request that creates a NEW object (rclone's
+`Put`: the destination was not known to exist) carries `If-None-Match: *`; an
+update of an object that exists and a server-side copy do not. rclone's own
+`--header-upload 'If-None-Match: *'` cannot give that: it is process-wide and
+rides on every upload and every server-side copy, so it also refuses an
+editor's save in place (the old content stays, the new one is retried for ever)
+and a rename over an existing name (an I/O error). The patch is a candidate for
+upstream.
 
 ```sh
 nix build .#packages.x86_64-linux.rclone
@@ -167,6 +178,7 @@ Prefix every path below with `services.rcloneVolumes.<name>.`.
 | `remote.region` | null or str | `null` | S3 region; `null` leaves it unset. |
 | `remote.bucket` | str | required | The bucket, optionally `bucket/prefix`. |
 | `remote.extraConfig` | attrs of str | `{ }` | Additional S3 remote options as rclone config keys. |
+| `remote.noOverwrite` | bool | `false` | The s3 remote's `no_overwrite`: every new object is written with `If-None-Match: *`, so the store refuses to replace an object that has the name; an intended overwrite and a rename are not affected. Needs this flake's rclone as `package` (asserted) and a store with conditional writes. |
 
 ### `crypt`
 
@@ -231,7 +243,7 @@ declare a volume the same way. Four options exist for such a host:
 
 | Option | Use on a distro host |
 |---|---|
-| `package` | A wrapper around the distro's own rclone (`pkgs.writeShellScriptBin "rclone" ''exec /usr/bin/rclone "$@"''`), as long as the distro's rclone is at least 1.76.0. |
+| `package` | This flake's rclone from the store (the one `remote.noOverwrite` needs; the host's `fusermount3` comes through `extraPath`), or, for a volume without `remote.noOverwrite`, a wrapper around the distro's own rclone (`pkgs.writeShellScriptBin "rclone" ''exec /usr/bin/rclone "$@"''`) when that is at least 1.76.0. |
 | `extraPath` | `[ "/usr/bin" ]`: `fusermount3` is setuid only there. |
 | `metrics.journalctl` | `"/usr/bin/journalctl"`. |
 | `startTimeout` | `"infinity"` on a host that may boot offline (see the option). |
@@ -324,7 +336,8 @@ cache-name check uses nixpkgs' rclone.
 | Check | What it verifies |
 |---|---|
 | `rclone-volumes-module` | Evaluates a NixOS host with one crypt volume and one LXC pass-through entry. Asserts that the three units exist, that the cache mount-point assertion and `Upholds` are set, that `restartIfChanged` is false, that exit status 143 counts as success, that `before` is honoured, that the attach unit is wanted by the container unit and bound to the mount, and that the mount-point tmpfiles rule is present. It then checks the generated start script for the expected flags, rclone configuration and `rclone obscure -` call, and fails on any shell variable on rclone's command line. |
-| `rclone-volumes-distro-host` | Evaluates the module with only the options a system-manager host has (no `systemd.package`, no users, no wrappers) and a wrapper as `package`. The start script's `PATH` must end in the extra directory, the unit must carry `startTimeout`, the mount must still be `Type=notify` and never restarted by a switch, and the metrics writer must name the host's `journalctl`. |
+| `rclone-no-overwrite` | Builds this flake's rclone and runs it against rclone's own S3 server on loopback with `--dump headers`: with `no_overwrite` a new object is sent with `If-None-Match: *`; an update of an existing object, and a server-side move, are not; a remote without the option never sends it. (That the store then answers 412 is a property of the store, tested by hand against the real one, not here.) |
+| `rclone-volumes-distro-host` | Evaluates the module with only the options a system-manager host has (no `systemd.package`, no users, no wrappers) and a wrapper as `package`. The start script's `PATH` must end in the extra directory, the unit must carry `startTimeout`, the mount must still be `Type=notify` and never restarted by a switch, and the metrics writer must name the host's `journalctl`. `remote.noOverwrite` with an rclone that lacks the option must fail an assertion; with this flake's rclone it holds. |
 | `rclone-volume-cache-name` | Runs the generated start script twice in an empty environment (no `HOME`), with a stub standing in for `rclone mount` that records what it receives. Neither start may log an rclone `ERROR`. Each start must write a 0600 configuration file with the lower-case remotes `media` and `medias3` and a freshly obscured password, mount `media:`, and pass no remote through the environment. It then serves a crypt bucket on loopback S3 with real rclone from both files, and requires exactly one cache directory, `vfs/media` and `vfsMeta/media`. |
 | `rclone-version` | Asserts that `packages.x86_64-linux.rclone` is at least 1.76.0. |
 | `rclone-volume-metrics` | Runs `modules/rclone-volumes/metrics.test.sh`, which tests the pure `render` and `oldest` modes of `metrics.sh` against recorded inputs (including an unknown age or free space, which must be left out, not reported as 0). |
