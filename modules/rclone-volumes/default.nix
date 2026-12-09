@@ -67,18 +67,6 @@ let
         region = mkOption { type = types.nullOr types.str; default = null; description = "S3 region; null = none."; };
         bucket = mkOption { type = types.str; description = "The bucket (optionally bucket/prefix)."; };
         extraConfig = mkOption { type = types.attrsOf types.str; default = { }; description = "More s3 remote options as rclone config keys (e.g. { list_version = \"2\"; })."; };
-        noOverwrite = mkOption {
-          type = types.bool;
-          default = false;
-          description = ''
-            The s3 remote's `no_overwrite`: every NEW object is written with `If-None-Match: *`, so the store refuses (412) to replace an object that already has the name.
-            Several hosts that mount one bucket, each with its own cache and its own, possibly stale, listing, can then never replace each other's new file by writing the
-            same name: the later upload is refused, stays in its host's cache and is retried until its name is changed. An update of an object the mount knows to exist and a
-            server-side copy (a rename) do not carry the header, so an intended overwrite still works. Needs the rclone of this flake (`package` with
-            `supportsNoOverwrite`) and a store that supports conditional writes; rclone's own `--header-upload` is no substitute (it is process-wide and refuses
-            every intended overwrite too).
-          '';
-        };
       };
       crypt = mkOption {
         type = types.nullOr (types.submodule {
@@ -200,7 +188,6 @@ let
           ${lib.optionalString (v.remote.region != null) "printf 'region = %s\\n' ${esc v.remote.region}"}
           ${lib.concatStrings (lib.mapAttrsToList (k: x: "printf '%s = %s\\n' ${esc k} ${esc x}\n") v.remote.extraConfig)}
           printf 'access_key_id = %s\nsecret_access_key = %s\n' "$access_key_id" "$secret_access_key"
-          ${lib.optionalString v.remote.noOverwrite "printf 'no_overwrite = true\\n'"}
           ${lib.optionalString (v.crypt != null) ''
           printf '\n[%s]\ntype = crypt\nremote = %s\n' ${top} ${esc "${base}:${v.remote.bucket}"}
           printf 'filename_encryption = %s\ndirectory_name_encryption = %s\n' ${v.crypt.filenameEncryption} ${lib.boolToString v.crypt.directoryNameEncryption}
@@ -308,9 +295,6 @@ in
     assertions = lib.mapAttrsToList (n: v: {
       assertion = v.crypt == null || (v.secrets.cryptPassword != null && v.secrets.cryptSalt != null);
       message = "services.rcloneVolumes.${n}: crypt needs secrets.cryptPassword and secrets.cryptSalt";
-    }) enabled ++ lib.mapAttrsToList (n: v: {
-      assertion = !v.remote.noOverwrite || (v.package.supportsNoOverwrite or false);
-      message = "services.rcloneVolumes.${n}: remote.noOverwrite needs this flake's rclone as `package` (an rclone without the s3 option no_overwrite would ignore it, and the volume would be unguarded without a word)";
     }) enabled ++ [{
       assertion = lib.length (lib.unique (lib.mapAttrsToList (_: v: v.cacheDir) enabled)) == lib.length (lib.attrNames enabled);
       message = "services.rcloneVolumes: two volumes share a cacheDir (rclone corrupts a cache two processes use)";
