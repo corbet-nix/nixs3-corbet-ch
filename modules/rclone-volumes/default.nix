@@ -13,11 +13,17 @@
 #                                   and of the container; a oneshot bound to the mount and upheld by it                    (lxcPassThrough)
 #
 # SECRETS: the module stores none and reads no secret store itself. `secrets.*` are shell commands that print one value on stdout (a sops
-# --extract, a credential file, a vault read); they run inside the mount's start script, and the values go straight into rclone's environment,
-# never into a file, the store, argv or the journal. The crypt password and salt are taken PLAIN and obscured at every start with `rclone obscure -`
-# from stdin: rclone's obscuring is reversible and no protection, so nothing obscured needs to be stored anywhere.
+# --extract, a credential file, a vault read); they run inside the mount's start script, and the values go into rclone's configuration file in
+# the unit's RuntimeDirectory (/run/rclone-<name>/rclone.conf: tmpfs, directory 0700 and file 0600 root, removed by systemd when the unit stops),
+# never into the store, argv, the environment or the journal. The crypt password and salt are taken PLAIN and obscured at every start with
+# `rclone obscure -` from stdin: rclone's obscuring is reversible and no protection, so nothing obscured needs to be stored anywhere.
+# REMOTE NAMES: <name> lower case (letters and digits) is the mounted remote, <name>s3 the s3 remote below a crypt layer. They come from the file,
+# not from RCLONE_CONFIG_<NAME>_* variables: rclone treats a remote set from the environment as overridden and appends a hash of its settings to
+# its name, and the VFS cache directory is named after that name. With the crypt password obscured afresh at every start, that name, and so the
+# cache directory, changed at every start (up to nixs3 42230bb).
 #
-# THE CACHE: `cacheDir` holds the only copy of a file until it is uploaded. With requireCacheMountPoint (default) the mount refuses to start while
+# THE CACHE: `cacheDir` holds the only copy of a file until it is uploaded, in cacheDir/vfs/<remote> and cacheDir/vfsMeta/<remote> (<remote> the
+# mounted remote's name above, the same at every start). With requireCacheMountPoint (default) the mount refuses to start while
 # cacheDir is not a mount point of its own (AssertPathIsMountPoint), so a missing dataset never puts that copy into its parent. Plaintext lives there
 # when crypt is on (crypt decrypts above the cache): put it on an encrypted disk.
 #
@@ -29,7 +35,9 @@ let
   inherit (lib) mkOption types;
   cfg = config.services.rcloneVolumes;
   esc = lib.escapeShellArg;
-  alnumUpper = s: lib.toUpper (lib.concatStrings (lib.filter (c: builtins.match "[A-Za-z0-9]" c != null) (lib.stringToCharacters s)));
+  # rclone remote names: the volume's letters and digits, lower case (our names are lower case; rclone's own environment form
+  # RCLONE_CONFIG_<NAME>_* is upper case by rclone's convention, and this module does not use it)
+  alnumLower = s: lib.toLower (lib.concatStrings (lib.filter (c: builtins.match "[A-Za-z0-9]" c != null) (lib.stringToCharacters s)));
   defaultRclone = pkgs.callPackage ../../pkgs/rclone { };
 
   containerOpts = { name, ... }: {
@@ -102,8 +110,8 @@ let
   render = name: v:
     let
       unit = "rclone-${name}";
-      base = "${alnumUpper name}S3"; # the s3 remote
-      top = if v.crypt == null then base else alnumUpper name; # the mounted remote
+      base = "${alnumLower name}s3"; # the s3 remote
+      top = if v.crypt == null then base else alnumLower name; # the mounted remote; the VFS cache's directory below cacheDir/vfs and cacheDir/vfsMeta
       rcSocket = "/run/${unit}/rc.sock";
       metricsAddr = "127.0.0.1:${toString v.metrics.port}";
       textfile = "${v.metrics.textfileDir}/${unit}.prom";
@@ -122,33 +130,45 @@ let
         ++ [ "--log-level INFO" ] ++ v.extraArgs;
       value = var: cmd: what: ''
         ${var}=$( ${cmd} ) && [ -n "''$${var}" ] || fail "no ${what} (the secrets command failed or printed nothing)"
+        case "''$${var}" in *$'\n'* | *$'\r'*) fail "the ${what} holds more than one line" ;; esac
       '';
       script = pkgs.writeShellScript unit ''
         set -uo pipefail
         export PATH=${lib.makeBinPath ([ v.package pkgs.coreutils ] ++ v.secrets.path)}
-        export RCLONE_CONFIG=/dev/null
         ${lib.concatStrings (lib.mapAttrsToList (k: x: "export ${k}=${esc x}\n") v.secrets.environment)}
         fail() { echo "${unit}: ${v.path} NOT mounted: $*" >&2; exit 1; }
 
-        export RCLONE_CONFIG_${base}_TYPE=s3 RCLONE_CONFIG_${base}_PROVIDER=${esc v.remote.provider}
-        ${lib.optionalString (v.remote.endpoint != null) "export RCLONE_CONFIG_${base}_ENDPOINT=${esc v.remote.endpoint}"}
-        ${lib.optionalString (v.remote.region != null) "export RCLONE_CONFIG_${base}_REGION=${esc v.remote.region}"}
-        ${lib.concatStrings (lib.mapAttrsToList (k: x: "export RCLONE_CONFIG_${base}_${lib.toUpper k}=${esc x}\n") v.remote.extraConfig)}
-        ${value "RCLONE_CONFIG_${base}_ACCESS_KEY_ID" v.secrets.accessKeyId "access key id"}
-        ${value "RCLONE_CONFIG_${base}_SECRET_ACCESS_KEY" v.secrets.secretAccessKey "secret access key"}
-        export RCLONE_CONFIG_${base}_ACCESS_KEY_ID RCLONE_CONFIG_${base}_SECRET_ACCESS_KEY
+        # The remotes go into a configuration file of this run (the RuntimeDirectory: tmpfs, 0700, removed when the unit stops), NOT
+        # into the environment: rclone counts a remote's settings from RCLONE_CONFIG_<NAME>_* as overrides and appends a hash of them
+        # to the remote's name ("${top}{xxxxx}"). The VFS cache is named after that name, and with the crypt password obscured afresh at
+        # every start the cache directory changed at every start: the previous cache, with any file not yet uploaded, was left behind.
+        # From the file the name is plain, so the cache is ${v.cacheDir}/vfs/${top} and .../vfsMeta/${top}, the same at every start.
+        conf="$RUNTIME_DIRECTORY/rclone.conf"
+        umask 077
+        ${value "access_key_id" v.secrets.accessKeyId "access key id"}
+        ${value "secret_access_key" v.secrets.secretAccessKey "secret access key"}
         ${lib.optionalString (v.crypt != null) ''
-        export RCLONE_CONFIG_${top}_TYPE=crypt RCLONE_CONFIG_${top}_REMOTE=${esc "${base}:${v.remote.bucket}"}
-        export RCLONE_CONFIG_${top}_FILENAME_ENCRYPTION=${v.crypt.filenameEncryption}
-        export RCLONE_CONFIG_${top}_DIRECTORY_NAME_ENCRYPTION=${lib.boolToString v.crypt.directoryNameEncryption}
-        # plain in, obscured for rclone here (stdin, a fresh nonce at every start), never written anywhere
+        # plain in, obscured for rclone here (stdin; printf is a shell builtin)
         ${value "plain" v.secrets.cryptPassword "crypt password"}
-        RCLONE_CONFIG_${top}_PASSWORD=$(printf '%s\n' "$plain" | rclone obscure -) || fail "rclone obscure failed"
+        crypt_password=$(printf '%s\n' "$plain" | rclone obscure -) && [ -n "$crypt_password" ] || fail "rclone obscure failed"
         ${value "plain" v.secrets.cryptSalt "crypt salt"}
-        RCLONE_CONFIG_${top}_PASSWORD2=$(printf '%s\n' "$plain" | rclone obscure -) || fail "rclone obscure failed"
+        crypt_salt=$(printf '%s\n' "$plain" | rclone obscure -) && [ -n "$crypt_salt" ] || fail "rclone obscure failed"
         unset plain
-        export RCLONE_CONFIG_${top}_PASSWORD RCLONE_CONFIG_${top}_PASSWORD2
         ''}
+        {
+          printf '[%s]\ntype = s3\nprovider = %s\n' ${base} ${esc v.remote.provider}
+          ${lib.optionalString (v.remote.endpoint != null) "printf 'endpoint = %s\\n' ${esc v.remote.endpoint}"}
+          ${lib.optionalString (v.remote.region != null) "printf 'region = %s\\n' ${esc v.remote.region}"}
+          ${lib.concatStrings (lib.mapAttrsToList (k: x: "printf '%s = %s\\n' ${esc k} ${esc x}\n") v.remote.extraConfig)}
+          printf 'access_key_id = %s\nsecret_access_key = %s\n' "$access_key_id" "$secret_access_key"
+          ${lib.optionalString (v.crypt != null) ''
+          printf '\n[%s]\ntype = crypt\nremote = %s\n' ${top} ${esc "${base}:${v.remote.bucket}"}
+          printf 'filename_encryption = %s\ndirectory_name_encryption = %s\n' ${v.crypt.filenameEncryption} ${lib.boolToString v.crypt.directoryNameEncryption}
+          printf 'password = %s\npassword2 = %s\n' "$crypt_password" "$crypt_salt"
+          ''}
+        } > "$conf" || fail "cannot write the rclone configuration"
+        unset access_key_id secret_access_key ${lib.optionalString (v.crypt != null) "crypt_password crypt_salt"}
+        export RCLONE_CONFIG="$conf"
         exec rclone mount ${esc (if v.crypt == null then "${top}:${v.remote.bucket}" else "${top}:")} ${esc v.path} ${lib.concatStringsSep " " flags}
       '';
       metrics = pkgs.writeShellApplication {

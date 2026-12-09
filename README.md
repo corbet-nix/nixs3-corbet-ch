@@ -71,12 +71,24 @@ For each enabled volume `<name>` the module generates:
 | `rclone-<name>-metrics.service` | Present when `metrics.enable` is true. Runs `metrics.sh follow`, is bound to the mount unit, and on every journal line of the mount that contains `vfs cache` refreshes the textfile `<textfileDir>/rclone-<name>.prom`. Its `ExecStopPost` writes `rclone_volume_up 0`. |
 | `rclone-<name>-<container>.service` | One per `lxcPassThrough` entry. A oneshot, `RemainAfterExit`, bound to and ordered after the mount, wanted by and ordered after the container's unit. It runs `attach.py`, which gives a running container the host's current mount. |
 
-The start script of the mount builds rclone's configuration entirely from
-environment variables. The commands in `secrets.*` are executed in the start
-script and their output goes straight into rclone's environment, never into a
-file or the unit's command line. The crypt password and salt are read plain
-and passed through `rclone obscure -` at every start. No secret value is
-stored by the module.
+The start script of the mount writes rclone's configuration into
+`/run/rclone-<name>/rclone.conf`. That is the unit's `RuntimeDirectory`: tmpfs,
+mode 0700, removed when the unit stops. The commands in `secrets.*` run in the
+start script, and their output goes into that file only, never into the Nix
+store, the environment or the unit's command line. The crypt password and salt
+are read plain and passed through `rclone obscure -` at every start. No secret
+value is stored by the module.
+
+The remote names are the volume name in lower case (letters and digits): the
+mounted remote, plus `<name>s3` for the S3 remote below a crypt layer. The VFS
+cache of a volume therefore lives in `<cacheDir>/vfs/<name>` and
+`<cacheDir>/vfsMeta/<name>`, the same at every start. rclone re-uploads dirty
+files it finds there after a restart. Before nixs3 used a configuration file,
+the remotes came from `RCLONE_CONFIG_<NAME>_*` environment variables. rclone
+treats such a remote as overridden and adds a hash of its settings to the name
+(`<NAME>{xxxxx}`). Because the crypt password is obscured with a fresh nonce
+at every start, the cache directory changed at every start, and files that
+were not yet uploaded stayed behind in the old directory.
 
 `attach.py` clones the host's mount tree at the volume path, enters the
 container's mount namespace, detaches stale FUSE mounts at the target
@@ -279,11 +291,13 @@ A crypt volume adds the crypt layer and its two secrets:
 ## Checks and tests
 
 `checks.${system}` is defined in `checks/default.nix`. None of the checks
-builds rclone; the module check evaluates a host with a stub rclone.
+builds rclone. The module check evaluates a host with a stub rclone, and the
+cache-name check uses nixpkgs' rclone.
 
 | Check | What it verifies |
 |---|---|
 | `rclone-volumes-module` | Evaluates a NixOS host with one crypt volume and one LXC pass-through entry. Asserts that the three units exist, that the cache mount-point assertion and `Upholds` are set, that `restartIfChanged` is false, that `before` is honoured, that the attach unit is wanted by the container unit and bound to the mount, and that the mount-point tmpfiles rule is present. It then checks the generated start script for the expected flags, rclone configuration and `rclone obscure -` call, and fails on any shell variable on rclone's command line. |
+| `rclone-volume-cache-name` | Runs the generated start script twice, with a stub standing in for `rclone mount` that records what it receives. Each start must write a 0600 configuration file with the lower-case remotes `media` and `medias3` and a freshly obscured password, mount `media:`, and pass no remote through the environment. It then serves a crypt bucket on loopback S3 with real rclone from both files, and requires exactly one cache directory, `vfs/media` and `vfsMeta/media`. |
 | `rclone-version` | Asserts that `packages.x86_64-linux.rclone` is at least 1.76.0. |
 | `rclone-volume-metrics` | Runs `modules/rclone-volumes/metrics.test.sh`, which tests the pure `render` mode of `metrics.sh` against recorded inputs. |
 | `rclone-volume-attach` | Runs `modules/rclone-volumes/attach.test.sh`, which exercises `attach.py` against two generations of a mount inside an unprivileged user and mount namespace. |
