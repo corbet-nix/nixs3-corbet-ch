@@ -19,7 +19,8 @@ All outputs target `x86_64-linux`.
 | `packages.x86_64-linux.seaweedfs-cw` | SeaweedFS 4.51 (`4.51-cw2`) built from upstream source with the two cswd patches, plus `linux_amd64.tar.gz` and its `.sha256`. |
 | `packages.x86_64-linux.rclone` | rclone, at least 1.76.0 (see below). |
 | `nixosModules.rclone-volumes` | The volumes module described in this document. |
-| `checks.x86_64-linux.*` | The four checks described under [Checks and tests](#checks-and-tests). |
+| `systemManagerModules.rclone-volumes` | The same module file for a distro host managed by [system-manager](https://github.com/numtide/system-manager); see [Other planes](#other-planes). |
+| `checks.x86_64-linux.*` | The five checks described under [Checks and tests](#checks-and-tests). |
 
 ## Packages
 
@@ -118,6 +119,8 @@ The textfile contains, per volume:
 | `rclone_volume_cache_files` | Files held by the VFS cache. |
 | `rclone_volume_cache_errored_files` | Files rclone could not write back. |
 | `rclone_volume_cache_out_of_space` | 1 while rclone finds the cache disk full. |
+| `rclone_volume_cache_free_bytes` | Free bytes of the file system that holds the cache. rclone reports far more free space to a writer than a disk has, so a recording cannot see its disk fill: this series is how a rule can. |
+| `rclone_volume_upload_oldest_modified_timestamp_seconds` | When the queued file that has waited longest was last written (a recording is last written when it stops); `0` when nothing waits. Absent when the cache record of a queued file cannot be read: an unknown age is not reported as no age. `time()` minus this is the age of the oldest finished file that is still not in the bucket, whatever the uplink. |
 | `rclone_volume_stats_timestamp_seconds` | When the series were written. |
 
 rclone's own `rclone_*` counters from its `/metrics` page are included with a
@@ -151,6 +154,8 @@ Prefix every path below with `services.rcloneVolumes.<name>.`.
 | `gid` | int | required | Group of every file. |
 | `umask` | str | `"007"` | `--umask`; with the default, files are 0660 and directories 0770. |
 | `extraArgs` | list of str | `[ ]` | More `rclone mount` flags. |
+| `extraPath` | list of str | `[ ]` | Directories appended to the start script's `PATH` after the store paths (on a distro host: the directory of the setuid `fusermount3`). |
+| `startTimeout` | str | `"2min"` | `TimeoutStartSec` of the mount. rclone's start re-queues every file the cache holds that was not uploaded yet and looks each one up at the remote first, so on a host that may boot without a working network the start has no bound of its own: such a host sets `"infinity"`. The mount is wanted, not ordered before anything, so a long start delays no boot target. |
 | `before` | list of str | `[ ]` | Units ordered after the mount (its consumers). |
 
 ### `remote`
@@ -206,6 +211,7 @@ Prefix every path below with `services.rcloneVolumes.<name>.`.
 | `metrics.enable` | bool | `true` | Enable rclone's loopback `/metrics` and the textfile series of the upload queue and cache. |
 | `metrics.port` | port | required | Loopback port for `--metrics-addr`. |
 | `metrics.textfileDir` | str | `"/var/lib/node-exporter-textfile"` | node_exporter's textfile collector directory. |
+| `metrics.journalctl` | str | the host's systemd package | The `journalctl` that follows the mount's journal. A distro host names its own: it reads that host's journal files. |
 
 ### `lxcPassThrough`
 
@@ -216,6 +222,27 @@ Prefix every path below with `services.rcloneVolumes.<name>.`.
 | `lxcPassThrough.<container>.lxcPath` | str | required | The container's lxcpath (`lxc-info -P`). |
 | `lxcPassThrough.<container>.unit` | str | required | The unit that starts the container; the attach is ordered after and wanted by it. |
 | `lxcPassThrough.<container>.target` | null or str | `null` | Path inside the container; `null` uses the volume's `path`. |
+
+## Other planes
+
+`systemManagerModules.rclone-volumes` is the same file as the NixOS module. It needs only what system-manager also has
+(`assertions`, `systemd.services`, `systemd.tmpfiles.rules`) and nothing NixOS-only, so a distro host (for example a laptop on Arch) can
+declare a volume the same way. Four options exist for such a host:
+
+| Option | Use on a distro host |
+|---|---|
+| `package` | A wrapper around the distro's own rclone (`pkgs.writeShellScriptBin "rclone" ''exec /usr/bin/rclone "$@"''`), as long as the distro's rclone is at least 1.76.0. |
+| `extraPath` | `[ "/usr/bin" ]`: `fusermount3` is setuid only there. |
+| `metrics.journalctl` | `"/usr/bin/journalctl"`. |
+| `startTimeout` | `"infinity"` on a host that may boot offline (see the option). |
+
+What a recording made without a network does, in rclone's own code (v1.76.0): a file written to the mount lands in the VFS cache directory and is
+marked dirty in its cache record (`vfs/vfscache/item.go`, `_dirty`); it is queued for upload when it is closed and not before; a failed upload is retried
+for ever, the delay doubling up to five minutes (`vfs/vfscache/writeback/writeback.go`, `maxUploadDelay`, and its own FIXME that there is no maximum
+number of attempts); dirty files are never evicted (`vfs/vfscache/cache.go`); after a restart or a reboot the cache is walked and every dirty file is
+queued again (`item.go`, `reload`), also when the remote cannot be reached. Creating a *new* file while offline needs its directory's listing in the
+VFS directory cache: a listing older than `--dir-cache-time` is read again and the error returned (`vfs/dir.go`, `_readDir`), so a host that records
+offline sets `--dir-cache-time` long (`extraArgs`) and lists the directory once while online.
 
 ## Usage
 
@@ -297,9 +324,10 @@ cache-name check uses nixpkgs' rclone.
 | Check | What it verifies |
 |---|---|
 | `rclone-volumes-module` | Evaluates a NixOS host with one crypt volume and one LXC pass-through entry. Asserts that the three units exist, that the cache mount-point assertion and `Upholds` are set, that `restartIfChanged` is false, that exit status 143 counts as success, that `before` is honoured, that the attach unit is wanted by the container unit and bound to the mount, and that the mount-point tmpfiles rule is present. It then checks the generated start script for the expected flags, rclone configuration and `rclone obscure -` call, and fails on any shell variable on rclone's command line. |
+| `rclone-volumes-distro-host` | Evaluates the module with only the options a system-manager host has (no `systemd.package`, no users, no wrappers) and a wrapper as `package`. The start script's `PATH` must end in the extra directory, the unit must carry `startTimeout`, the mount must still be `Type=notify` and never restarted by a switch, and the metrics writer must name the host's `journalctl`. |
 | `rclone-volume-cache-name` | Runs the generated start script twice in an empty environment (no `HOME`), with a stub standing in for `rclone mount` that records what it receives. Neither start may log an rclone `ERROR`. Each start must write a 0600 configuration file with the lower-case remotes `media` and `medias3` and a freshly obscured password, mount `media:`, and pass no remote through the environment. It then serves a crypt bucket on loopback S3 with real rclone from both files, and requires exactly one cache directory, `vfs/media` and `vfsMeta/media`. |
 | `rclone-version` | Asserts that `packages.x86_64-linux.rclone` is at least 1.76.0. |
-| `rclone-volume-metrics` | Runs `modules/rclone-volumes/metrics.test.sh`, which tests the pure `render` mode of `metrics.sh` against recorded inputs. |
+| `rclone-volume-metrics` | Runs `modules/rclone-volumes/metrics.test.sh`, which tests the pure `render` and `oldest` modes of `metrics.sh` against recorded inputs (including an unknown age or free space, which must be left out, not reported as 0). |
 | `rclone-volume-attach` | Runs `modules/rclone-volumes/attach.test.sh`, which exercises `attach.py` against two generations of a mount inside an unprivileged user and mount namespace. |
 
 Run all checks:

@@ -129,6 +129,55 @@ in
       touch $out
     '';
 
+  # The module on a host that is NOT NixOS (system-manager on a distro): evaluated with only the options such a plane has (assertions, systemd.services,
+  # systemd.tmpfiles.rules) and NO systemd.package, no users, no security.wrappers. A distro host's rclone is its own (`package` a wrapper), its
+  # fusermount3 is in /usr/bin (extraPath), its journalctl is its own, and its start may wait for the network without a timeout.
+  rclone-volumes-distro-host =
+    let
+      neutral = lib.evalModules {
+        modules = [
+          ../modules/rclone-volumes
+          ({ lib, ... }: {
+            options.assertions = lib.mkOption { type = lib.types.listOf lib.types.unspecified; default = [ ]; };
+            options.systemd.services = lib.mkOption { type = lib.types.attrsOf lib.types.unspecified; default = { }; };
+            options.systemd.tmpfiles.rules = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+            config._module.args.pkgs = pkgs;
+            config.services.rcloneVolumes.studio = {
+              path = "/studio";
+              package = pkgs.writeShellScriptBin "rclone" ''exec /usr/bin/rclone "$@"'';
+              extraPath = [ "/usr/bin" ];
+              startTimeout = "infinity";
+              remote = { provider = "Mega"; endpoint = "https://s3.example.invalid"; region = "eu"; bucket = "studio"; };
+              crypt = { };
+              secrets = { accessKeyId = "cat /run/k/id"; secretAccessKey = "cat /run/k/secret"; cryptPassword = "cat /run/k/pw"; cryptSalt = "cat /run/k/salt"; };
+              cacheDir = "/caches/rclone/studio";
+              uid = 1000;
+              gid = 100;
+              metrics = { port = 9573; journalctl = "/usr/bin/journalctl"; };
+            };
+          })
+        ];
+      };
+      svc = neutral.config.systemd.services;
+      failed = lib.filter (a: !a.assertion) neutral.config.assertions;
+      facts = builtins.toJSON [
+        (expect (failed == [ ]) "the module's own assertions hold")
+        (expect (svc.rclone-studio.serviceConfig.TimeoutStartSec == "infinity") "startTimeout reaches the unit")
+        (expect (svc.rclone-studio.serviceConfig.Type == "notify" && !svc.rclone-studio.restartIfChanged) "the mount is notify and never restarted by a switch")
+        (expect (svc ? rclone-studio-metrics && !(svc ? rclone-studio-archlxc)) "the metrics writer, and no attach without a container")
+        (expect (lib.hasInfix "rclone-studio-metrics follow studio rclone-studio.service" svc.rclone-studio-metrics.serviceConfig.ExecStart) "the metrics writer follows the mount's journal")
+      ];
+    in
+    pkgs.runCommand "rclone-volumes-distro-host" { script = svc.rclone-studio.serviceConfig.ExecStart; metrics = svc.rclone-studio-metrics.serviceConfig.ExecStart; inherit facts; } ''
+      # the PATH line: the store paths first, the distro's directory last (fusermount3 is setuid in /usr/bin only)
+      grep -E '^export PATH=.*:/usr/bin$' "$script" > /dev/null || { grep -n 'export PATH' "$script" >&2; echo "PATH does not end in /usr/bin" >&2; exit 1; }
+      grep -qF 'exec rclone mount studio: /studio' "$script" || { echo "not mounting studio: at /studio" >&2; exit 1; }
+      # the wrapper of the metrics writer names the host's journalctl
+      grep -qF 'export JOURNALCTL=/usr/bin/journalctl' "$(grep -o '/nix/store/[^ "]*' <<<"$metrics" | head -1)" || { echo "the metrics writer does not use the host's journalctl" >&2; exit 1; }
+      ${pkgs.bash}/bin/bash -n "$script"
+      touch $out
+    '';
+
   rclone-version = let r = self.packages.x86_64-linux.rclone; in
     assert lib.versionAtLeast r.version "1.76.0";
     pkgs.runCommand "rclone-version" { } "echo ${r.version} > $out";

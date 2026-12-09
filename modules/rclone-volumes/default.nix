@@ -1,6 +1,11 @@
 # nixosModules.rclone-volumes: an S3 bucket (optionally behind an rclone crypt layer) mounted at a path of the host as a permanent read-write
 # volume, with a persistent VFS cache, its upload queue as node_exporter textfile series, and its mount handed to running LXC containers.
 #
+# TWO PLANES, ONE FILE: nixosModules.rclone-volumes (NixOS) and systemManagerModules.rclone-volumes (a distro host managed by system-manager, e.g. a
+# laptop on Arch). Nothing here is NixOS-only: the units are plain systemd.services, the start script reads its tools from store paths. On a distro host
+# `package` can be a wrapper around the distro's own rclone, `extraPath` adds the directory of the setuid fusermount3, `metrics.journalctl` names the
+# host's journalctl and `startTimeout` is raised for a host that may boot without the network.
+#
 # Per volume <name> (services.rcloneVolumes.<name>):
 #   rclone-<name>.service           `rclone mount` (Type=notify: active once the mount is up), at boot, never on demand. A switch never restarts it
 #                                   (restartIfChanged = false: a restart would cut a running write and restart every upload from byte 0); a new
@@ -39,6 +44,8 @@ let
   # RCLONE_CONFIG_<NAME>_* is upper case by rclone's convention, and this module does not use it)
   alnumLower = s: lib.toLower (lib.concatStrings (lib.filter (c: builtins.match "[A-Za-z0-9]" c != null) (lib.stringToCharacters s)));
   defaultRclone = pkgs.callPackage ../../pkgs/rclone { };
+  # NixOS has config.systemd.package; system-manager has none (the host's own systemd runs there)
+  systemdPackage = lib.attrByPath [ "systemd" "package" ] pkgs.systemd config;
 
   containerOpts = { name, ... }: {
     options = {
@@ -97,11 +104,28 @@ let
       gid = mkOption { type = types.int; description = "Group of every file."; };
       umask = mkOption { type = types.str; default = "007"; description = "--umask."; };
       extraArgs = mkOption { type = types.listOf types.str; default = [ ]; description = "More rclone mount flags."; };
+      extraPath = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        example = [ "/usr/bin" ];
+        description = "Directories appended to the start script's PATH, after the store paths (on a distro host: /usr/bin, where the setuid fusermount3 lives).";
+      };
+      startTimeout = mkOption {
+        type = types.str;
+        default = "2min";
+        example = "infinity";
+        description = ''
+          TimeoutStartSec of the mount. rclone's start re-queues every file the cache holds that was not uploaded yet, and looks each one up at the remote first
+          (vfs/vfscache/item.go reload): on a host that may boot without a working network (a laptop) that wait has no bound of its own, and a start killed at
+          the timeout would begin it again. The mount is a wanted unit, not ordered before anything, so a long start delays no boot target.
+        '';
+      };
       before = mkOption { type = types.listOf types.str; default = [ ]; description = "Units ordered after the mount (its consumers)."; };
       metrics = {
         enable = mkOption { type = types.bool; default = true; description = "rclone's /metrics on loopback and the textfile series of the upload queue."; };
         port = mkOption { type = types.port; description = "Loopback port of rclone's --metrics-addr."; };
         textfileDir = mkOption { type = types.str; default = "/var/lib/node-exporter-textfile"; description = "node_exporter's textfile collector directory."; };
+        journalctl = mkOption { type = types.str; default = "${systemdPackage}/bin/journalctl"; defaultText = "the host's systemd package"; description = "The journalctl that follows the mount's journal (a distro host names its own, e.g. /usr/bin/journalctl: it reads that host's journal files)."; };
       };
       lxcPassThrough = mkOption { type = types.attrsOf (types.submodule containerOpts); default = { }; description = "Running LXC containers that get the current mount after every start of it and of them (their own mount entry, rbind of the path, covers their start)."; };
     };
@@ -134,7 +158,7 @@ let
       '';
       script = pkgs.writeShellScript unit ''
         set -uo pipefail
-        export PATH=${lib.makeBinPath ([ v.package pkgs.coreutils ] ++ v.secrets.path)}
+        export PATH=${lib.makeBinPath ([ v.package pkgs.coreutils ] ++ v.secrets.path)}${lib.concatMapStrings (d: ":${d}") v.extraPath}
         # a configuration is named for every rclone call: without one (no RCLONE_CONFIG, no --config) rclone searches a home directory, logs
         # three ERROR lines when the unit has none, and would default to a file in the working directory. `rclone obscure` reads none.
         export RCLONE_CONFIG=/dev/null
@@ -176,8 +200,11 @@ let
       '';
       metrics = pkgs.writeShellApplication {
         name = "${unit}-metrics";
-        runtimeInputs = [ pkgs.jq pkgs.gawk pkgs.curl pkgs.coreutils config.systemd.package ];
-        text = ''exec ${pkgs.bash}/bin/bash ${./metrics.sh} "$@"'';
+        runtimeInputs = [ pkgs.jq pkgs.gawk pkgs.curl pkgs.coreutils ];
+        text = ''
+          export JOURNALCTL=${esc v.metrics.journalctl}
+          exec ${pkgs.bash}/bin/bash ${./metrics.sh} "$@"
+        '';
       };
       attach = pkgs.writeShellApplication {
         name = "${unit}-attach";
@@ -219,7 +246,7 @@ let
             RestartSec = "10s";
             RuntimeDirectory = unit;
             RuntimeDirectoryMode = "0700";
-            TimeoutStartSec = "2min";
+            TimeoutStartSec = v.startTimeout;
             # rclone stops its uploads and keeps the dirty files for the next start; it does not drain the queue first
             TimeoutStopSec = "2min";
           };

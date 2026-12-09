@@ -25,6 +25,8 @@
 
       # S3 buckets (optionally rclone crypt) mounted as permanent read-write volumes: modules/rclone-volumes/default.nix
       nixosModules.rclone-volumes = ./modules/rclone-volumes;
+      # the same file for a distro host managed by system-manager (it needs nothing NixOS-only; see the module's header)
+      systemManagerModules.rclone-volumes = ./modules/rclone-volumes;
 
       checks.${system} = import ./checks { inherit pkgs lib nixpkgs self; };
     };
