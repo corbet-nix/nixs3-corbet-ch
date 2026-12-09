@@ -154,7 +154,7 @@ let
       metrics = pkgs.writeShellApplication {
         name = "${unit}-metrics";
         runtimeInputs = [ pkgs.jq pkgs.gawk pkgs.curl pkgs.coreutils config.systemd.package ];
-        text = ''exec bash ${./metrics.sh} "$@"'';
+        text = ''exec ${pkgs.bash}/bin/bash ${./metrics.sh} "$@"'';
       };
       attach = pkgs.writeShellApplication {
         name = "${unit}-attach";
