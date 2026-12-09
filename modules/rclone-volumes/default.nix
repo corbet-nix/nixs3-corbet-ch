@@ -135,6 +135,9 @@ let
       script = pkgs.writeShellScript unit ''
         set -uo pipefail
         export PATH=${lib.makeBinPath ([ v.package pkgs.coreutils ] ++ v.secrets.path)}
+        # a configuration is named for every rclone call: without one (no RCLONE_CONFIG, no --config) rclone searches a home directory, logs
+        # three ERROR lines when the unit has none, and would default to a file in the working directory. `rclone obscure` reads none.
+        export RCLONE_CONFIG=/dev/null
         ${lib.concatStrings (lib.mapAttrsToList (k: x: "export ${k}=${esc x}\n") v.secrets.environment)}
         fail() { echo "${unit}: ${v.path} NOT mounted: $*" >&2; exit 1; }
 
@@ -205,8 +208,13 @@ let
           serviceConfig = {
             Type = "notify";
             ExecStart = script;
-            # a stale or half-torn mount (killed rclone) is removed so the next start finds a clean mount point
-            ExecStopPost = "-${pkgs.fuse3}/bin/fusermount3 -uz ${v.path}";
+            # a stale or half-torn mount (killed rclone) is removed so the next start finds a clean mount point; after a clean stop rclone
+            # has unmounted it already, and nothing is done (no error in the journal)
+            ExecStopPost = "-${pkgs.writeShellScript "${unit}-unmount" ''
+              if ${pkgs.util-linux}/bin/mountpoint -q ${esc v.path}; then exec ${pkgs.fuse3}/bin/fusermount3 -uz ${esc v.path}; fi
+            ''}";
+            # rclone answers SIGTERM (a stop) by unmounting and exiting with 143 (128 + SIGTERM): that is a clean stop, not a failure
+            SuccessExitStatus = [ 143 ];
             Restart = "on-failure";
             RestartSec = "10s";
             RuntimeDirectory = unit;

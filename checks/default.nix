@@ -35,6 +35,7 @@ let
     (expect (svc.rclone-media.unitConfig.AssertPathIsMountPoint == "/cache/media") "the cache must be a mount point")
     (expect (lib.sort lib.lessThan svc.rclone-media.unitConfig.Upholds == [ "rclone-media-desk.service" "rclone-media-metrics.service" ]) "the mount upholds the writer and the attach")
     (expect (!svc.rclone-media.restartIfChanged) "a switch never restarts the mount")
+    (expect (svc.rclone-media.serviceConfig.SuccessExitStatus == [ 143 ]) "a stop (rclone exits 143 on SIGTERM) ends clean")
     (expect (svc.rclone-media.before == [ "lxc-desk.service" ]) "ordered before its consumers")
     (expect (svc.rclone-media-desk.wantedBy == [ "lxc-desk.service" ] && svc.rclone-media-desk.bindsTo == [ "rclone-media.service" ]) "the attach follows the container and the mount")
     (expect (lib.elem "d /media-volume 0755 root root -" host.config.systemd.tmpfiles.rules) "the mount point")
@@ -97,7 +98,9 @@ in
       # two starts of the mount's start script, as systemd runs them (only the RuntimeDirectory and the stub's outputs in the environment)
       for i in 1 2; do
         mkdir run$i
-        env -i RUNTIME_DIRECTORY=$PWD/run$i OUT_CONF=$PWD/conf$i OUT_ARGS=$PWD/args$i OUT_ENV=$PWD/env$i ${pkgs.bash}/bin/bash "$script" || fail "start $i failed"
+        env -i RUNTIME_DIRECTORY=$PWD/run$i OUT_CONF=$PWD/conf$i OUT_ARGS=$PWD/args$i OUT_ENV=$PWD/env$i ${pkgs.bash}/bin/bash "$script" 2> err$i || { cat err$i >&2; fail "start $i failed"; }
+        # no HOME (as in a system unit): every rclone call must still have a configuration named, so nothing is logged as an error
+        ! grep -q ERROR err$i || { cat err$i >&2; fail "start $i logged an rclone ERROR"; }
         [ "$(cat conf$i.mode)" = 600 ] || fail "the configuration file is not 0600"
         grep -qx '\[media\]' conf$i && grep -qx '\[medias3\]' conf$i && grep -qx 'remote = medias3:media' conf$i || { cat conf$i >&2; fail "the remotes are not media and medias3"; }
         grep -qx 'media:' args$i && grep -qx /media-volume args$i || { cat args$i >&2; fail "the mount is not of media:"; }
