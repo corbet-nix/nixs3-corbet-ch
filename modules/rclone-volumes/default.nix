@@ -125,7 +125,7 @@ let
         enable = mkOption { type = types.bool; default = true; description = "rclone's /metrics on loopback and the textfile series of the upload queue."; };
         port = mkOption { type = types.port; description = "Loopback port of rclone's --metrics-addr."; };
         textfileDir = mkOption { type = types.str; default = "/var/lib/node-exporter-textfile"; description = "node_exporter's textfile collector directory."; };
-        journalctl = mkOption { type = types.str; default = "${systemdPackage}/bin/journalctl"; defaultText = "the host's systemd package"; description = "The journalctl that follows the mount's journal (a distro host names its own, e.g. /usr/bin/journalctl: it reads that host's journal files)."; };
+        journalctl = mkOption { type = types.package; default = systemdPackage; defaultText = "the host's systemd package"; description = "The package whose bin/journalctl follows the mount's journal (a distro host hands over a wrapper around its own, e.g. /usr/bin/journalctl: it reads that host's journal files)."; };
       };
       lxcPassThrough = mkOption { type = types.attrsOf (types.submodule containerOpts); default = { }; description = "Running LXC containers that get the current mount after every start of it and of them (their own mount entry, rbind of the path, covers their start)."; };
     };
@@ -200,11 +200,8 @@ let
       '';
       metrics = pkgs.writeShellApplication {
         name = "${unit}-metrics";
-        runtimeInputs = [ pkgs.jq pkgs.gawk pkgs.curl pkgs.coreutils ];
-        text = ''
-          export JOURNALCTL=${esc v.metrics.journalctl}
-          exec ${pkgs.bash}/bin/bash ${./metrics.sh} "$@"
-        '';
+        runtimeInputs = [ pkgs.jq pkgs.gawk pkgs.curl pkgs.coreutils v.metrics.journalctl ];
+        text = ''exec ${pkgs.bash}/bin/bash ${./metrics.sh} "$@"'';
       };
       attach = pkgs.writeShellApplication {
         name = "${unit}-attach";

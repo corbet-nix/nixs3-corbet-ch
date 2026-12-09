@@ -209,7 +209,7 @@ Prefix every path below with `services.rcloneVolumes.<name>.`.
 | `metrics.enable` | bool | `true` | Enable rclone's loopback `/metrics` and the textfile series of the upload queue and cache. |
 | `metrics.port` | port | required | Loopback port for `--metrics-addr`. |
 | `metrics.textfileDir` | str | `"/var/lib/node-exporter-textfile"` | node_exporter's textfile collector directory. |
-| `metrics.journalctl` | str | the host's systemd package | The `journalctl` that follows the mount's journal. A distro host names its own: it reads that host's journal files. |
+| `metrics.journalctl` | package | the host's systemd package | The package whose `bin/journalctl` follows the mount's journal. A distro host hands over a wrapper around its own `journalctl`: it reads that host's journal files. |
 
 ### `lxcPassThrough`
 
@@ -231,7 +231,7 @@ declare a volume the same way. Four options exist for such a host:
 |---|---|
 | `package` | A wrapper around the distro's own rclone (`pkgs.writeShellScriptBin "rclone" ''exec /usr/bin/rclone "$@"''`), as long as the distro's rclone is at least 1.76.0. |
 | `extraPath` | `[ "/usr/bin" ]`: `fusermount3` is setuid only there. |
-| `metrics.journalctl` | `"/usr/bin/journalctl"`. |
+| `metrics.journalctl` | A wrapper package: `pkgs.writeShellScriptBin "journalctl" ''exec /usr/bin/journalctl "$@"''`. |
 | `startTimeout` | `"infinity"` on a host that may boot offline (see the option). |
 
 What a recording made without a network does, in rclone's own code (v1.76.0): a file written to the mount lands in the VFS cache directory and is
@@ -322,7 +322,7 @@ cache-name check uses nixpkgs' rclone.
 | Check | What it verifies |
 |---|---|
 | `rclone-volumes-module` | Evaluates a NixOS host with one crypt volume and one LXC pass-through entry. Asserts that the three units exist, that the cache mount-point assertion and `Upholds` are set, that `restartIfChanged` is false, that exit status 143 counts as success, that `before` is honoured, that the attach unit is wanted by the container unit and bound to the mount, and that the mount-point tmpfiles rule is present. It then checks the generated start script for the expected flags, rclone configuration and `rclone obscure -` call, and fails on any shell variable on rclone's command line. |
-| `rclone-volumes-distro-host` | Evaluates the module with only the options a system-manager host has (no `systemd.package`, no users, no wrappers) and a wrapper as `package`. The start script's `PATH` must end in the extra directory, the unit must carry `startTimeout`, the mount must still be `Type=notify` and never restarted by a switch, and the metrics writer must name the host's `journalctl`. |
+| `rclone-volumes-distro-host` | Evaluates the module with only the options a system-manager host has (no `systemd.package`, no users, no wrappers) and a wrapper as `package`. The start script's `PATH` must end in the extra directory, the unit must carry `startTimeout`, the mount must still be `Type=notify` and never restarted by a switch, and the metrics writer's PATH must hold the host's `journalctl` wrapper. |
 | `rclone-volume-cache-name` | Runs the generated start script twice in an empty environment (no `HOME`), with a stub standing in for `rclone mount` that records what it receives. Neither start may log an rclone `ERROR`. Each start must write a 0600 configuration file with the lower-case remotes `media` and `medias3` and a freshly obscured password, mount `media:`, and pass no remote through the environment. It then serves a crypt bucket on loopback S3 with real rclone from both files, and requires exactly one cache directory, `vfs/media` and `vfsMeta/media`. |
 | `rclone-version` | Asserts that `packages.x86_64-linux.rclone` is at least 1.76.0. |
 | `rclone-volume-metrics` | Runs `modules/rclone-volumes/metrics.test.sh`, which tests the pure `render` mode of `metrics.sh` against recorded inputs. |

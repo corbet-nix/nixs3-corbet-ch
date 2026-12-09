@@ -96,7 +96,7 @@ case ${1:-} in
     vol=$2 unit=$3 sock=$4 addr=$5 out=$6
     refresh "$vol" "$sock" "$addr" "$out"
     # -n 0: only new lines; the loop ends when journalctl does (the unit then restarts with the mount, BindsTo)
-    "${JOURNALCTL:-journalctl}" -f -n 0 -o cat -u "$unit" | while IFS= read -r line; do
+    journalctl -f -n 0 -o cat -u "$unit" | while IFS= read -r line; do
       case $line in *"vfs cache"*) refresh "$vol" "$sock" "$addr" "$out" ;; esac
     done
     ;;

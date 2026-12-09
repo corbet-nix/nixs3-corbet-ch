@@ -134,6 +134,7 @@ in
   # fusermount3 is in /usr/bin (extraPath), its journalctl is its own, and its start may wait for the network without a timeout.
   rclone-volumes-distro-host =
     let
+      journalctlWrapper = pkgs.writeShellScriptBin "journalctl" ''exec /usr/bin/journalctl "$@"'';
       neutral = lib.evalModules {
         modules = [
           ../modules/rclone-volumes
@@ -153,7 +154,7 @@ in
               cacheDir = "/caches/rclone/studio";
               uid = 1000;
               gid = 100;
-              metrics = { port = 9573; journalctl = "/usr/bin/journalctl"; };
+              metrics = { port = 9573; journalctl = journalctlWrapper; };
             };
           })
         ];
@@ -172,8 +173,8 @@ in
       # the PATH line: the store paths first, the distro's directory last (fusermount3 is setuid in /usr/bin only)
       grep -E '^export PATH=.*:/usr/bin$' "$script" > /dev/null || { grep -n 'export PATH' "$script" >&2; echo "PATH does not end in /usr/bin" >&2; exit 1; }
       grep -qF 'exec rclone mount studio: /studio' "$script" || { echo "not mounting studio: at /studio" >&2; exit 1; }
-      # the wrapper of the metrics writer names the host's journalctl
-      grep -qF 'export JOURNALCTL=/usr/bin/journalctl' "$(grep -o '/nix/store/[^ "]*' <<<"$metrics" | head -1)" || { echo "the metrics writer does not use the host's journalctl" >&2; exit 1; }
+      # the metrics writer finds the host's journalctl through its PATH
+      grep -qF '${journalctlWrapper}/bin' "$(grep -o '/nix/store/[^ "]*' <<<"$metrics" | head -1)" || { echo "the metrics writer does not use the host's journalctl" >&2; exit 1; }
       ${pkgs.bash}/bin/bash -n "$script"
       touch $out
     '';
