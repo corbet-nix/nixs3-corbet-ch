@@ -304,3 +304,9 @@ nix build .#checks.x86_64-linux.rclone-volumes-module
 `verify` job on pushes and pull requests, and `all-systems` for the manual
 `heavy` job. `.forgejo/workflows/ci.yml` and `.forgejo/workflows/heavy.yml` are
 the generated adapters that run those jobs.
+
+## Design direction
+
+Design decisions for the system this repository is part of.
+
+- nixs3 deploys S3 gateways and mounts; cvgw, crfs, cswd and cjfs hold the code.
