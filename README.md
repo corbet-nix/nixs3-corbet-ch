@@ -119,8 +119,6 @@ The textfile contains, per volume:
 | `rclone_volume_cache_files` | Files held by the VFS cache. |
 | `rclone_volume_cache_errored_files` | Files rclone could not write back. |
 | `rclone_volume_cache_out_of_space` | 1 while rclone finds the cache disk full. |
-| `rclone_volume_cache_free_bytes` | Free bytes of the file system that holds the cache. rclone reports far more free space to a writer than a disk has, so a recording cannot see its disk fill: this series is how a rule can. |
-| `rclone_volume_upload_oldest_modified_timestamp_seconds` | When the queued file that has waited longest was last written (a recording is last written when it stops); `0` when nothing waits. Absent when the cache record of a queued file cannot be read: an unknown age is not reported as no age. `time()` minus this is the age of the oldest finished file that is still not in the bucket, whatever the uplink. |
 | `rclone_volume_stats_timestamp_seconds` | When the series were written. |
 
 rclone's own `rclone_*` counters from its `/metrics` page are included with a
@@ -327,7 +325,7 @@ cache-name check uses nixpkgs' rclone.
 | `rclone-volumes-distro-host` | Evaluates the module with only the options a system-manager host has (no `systemd.package`, no users, no wrappers) and a wrapper as `package`. The start script's `PATH` must end in the extra directory, the unit must carry `startTimeout`, the mount must still be `Type=notify` and never restarted by a switch, and the metrics writer must name the host's `journalctl`. |
 | `rclone-volume-cache-name` | Runs the generated start script twice in an empty environment (no `HOME`), with a stub standing in for `rclone mount` that records what it receives. Neither start may log an rclone `ERROR`. Each start must write a 0600 configuration file with the lower-case remotes `media` and `medias3` and a freshly obscured password, mount `media:`, and pass no remote through the environment. It then serves a crypt bucket on loopback S3 with real rclone from both files, and requires exactly one cache directory, `vfs/media` and `vfsMeta/media`. |
 | `rclone-version` | Asserts that `packages.x86_64-linux.rclone` is at least 1.76.0. |
-| `rclone-volume-metrics` | Runs `modules/rclone-volumes/metrics.test.sh`, which tests the pure `render` and `oldest` modes of `metrics.sh` against recorded inputs (including an unknown age or free space, which must be left out, not reported as 0). |
+| `rclone-volume-metrics` | Runs `modules/rclone-volumes/metrics.test.sh`, which tests the pure `render` mode of `metrics.sh` against recorded inputs. |
 | `rclone-volume-attach` | Runs `modules/rclone-volumes/attach.test.sh`, which exercises `attach.py` against two generations of a mount inside an unprivileged user and mount namespace. |
 
 Run all checks:
