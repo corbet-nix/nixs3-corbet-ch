@@ -3,7 +3,7 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    # PLACEHOLDER: the cswd collection supplies the patches; pin a commit once cswd carries patches/.
+    # The cswd collection supplies the two SeaweedFS patches (patches/); flake.lock pins the commit that carries them.
     cswd = {
       url = "git+https://git.corbet.ch/corbet-infra/cswd.git";
       flake = false;
