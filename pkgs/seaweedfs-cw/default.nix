@@ -2,12 +2,12 @@
 # because the release binary cannot be fixed by a flag:
 #   upload-slot-wait-bound.patch  the S3 gateway's upload-slot wait (CircuitBreaker.Limit) waits on a sync.Cond with no timeout
 #                                 and no context, so each aborted client PUT pins one handler and its socket while a volume
-#                                 stalls (seaweedfs/seaweedfs#12496; the 2026-11-09 and 2026-11-10 cold-tier incidents). The patch
+#                                 stalls (seaweedfs/seaweedfs#12496). The patch
 #                                 answers 503 after 10 s and returns at once when the client is gone.
-#   volume-heartbeat-liveness.patch  (cw2, 2026-11-13) a volume server keeps ONE heartbeat stream to ONE master and nothing bounds its
+#   volume-heartbeat-liveness.patch  (cw2) a volume server keeps ONE heartbeat stream to ONE master and nothing bounds its
 #                                 silence: gRPC keepalive is answered by the transport of a master whose handlers are stuck behind their
-#                                 raft-state lock, and Send only blocks once a flow-control window is full. On 2026-11-12 such a
-#                                 follower pinned all seven volume servers for ten hours while the real leader saw no data node.
+#                                 raft-state lock, and Send only blocks once a flow-control window is full. Such a
+#                                 follower once pinned all seven volume servers for ten hours while the real leader saw no data node.
 #                                 The patch probes the heartbeat peer with GetMasterConfiguration (the same raft lookup as the heartbeat
 #                                 handler and /cluster/status); six unanswered probes in a row (10 s each) drop the stream, and the loop
 #                                 moves on to the next master and, through a follower's reply, to the leader.

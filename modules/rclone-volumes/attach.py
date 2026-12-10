@@ -53,7 +53,7 @@ def main(argv):
     if fd < 0:
         die(f"open_tree {source}: {os.strerror(ctypes.get_errno())}")
     # The host's /proc, kept open across setns: the container's own /proc belongs to its PID namespace, in which this process has no entry, so
-    # /proc/self does not exist there (srv 2026-12-08: FileNotFoundError on /proc/self/mountinfo). The container's mount table is read as
+    # /proc/self does not exist there (FileNotFoundError on /proc/self/mountinfo). The container's mount table is read as
     # /proc/<its init>/mountinfo of the host's /proc instead, which shows the init's (= the container's) mount namespace.
     host_proc = os.open("/proc", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     os.setns(os.open(f"/proc/{pid}/ns/mnt", os.O_RDONLY | os.O_CLOEXEC), os.CLONE_NEWNS)
