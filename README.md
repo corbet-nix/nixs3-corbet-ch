@@ -8,7 +8,7 @@ repositories. It provides:
 - a build of SeaweedFS carrying two patches supplied by the
   [cswd](https://git.corbet.ch/corbet-infra/cswd) repository, together with the
   reproducible release archive that the cswd role downloads;
-- an rclone package guaranteed to be at least 1.76.0, the floor of the module.
+- rclone 1.76.0, the floor of the module, as the upstream release fetched by version and checksum.
 
 All outputs target `x86_64-linux`.
 
@@ -18,7 +18,7 @@ All outputs target `x86_64-linux`.
 |---|---|
 | `packages.x86_64-linux.seaweedfs-cw` | SeaweedFS 4.51 (`4.51-cw2`) built from upstream source with the two cswd patches, plus `linux_amd64.tar.gz` and its `.sha256`. |
 | `packages.x86_64-linux.swfs-tool` | `swfs-tool`, the released static binary of the cswd repository (x86_64 Linux), fetched by version and checksum: `verify-s3`, the outcome check of an S3 gateway, and the gate and rolling apply of a SeaweedFS cluster. |
-| `packages.x86_64-linux.rclone` | rclone, at least 1.76.0 (see below). |
+| `packages.x86_64-linux.rclone` | rclone 1.76.0, the upstream release (see below). |
 | `nixosModules.rclone-volumes` | The volumes module described in this document. |
 | `systemManagerModules.rclone-volumes` | The same module file for a distro host managed by [system-manager](https://github.com/numtide/system-manager); see [Other planes](#other-planes). |
 | `checks.x86_64-linux.*` | The five checks described under [Checks and tests](#checks-and-tests). |
@@ -46,11 +46,11 @@ nix build .#packages.x86_64-linux.seaweedfs-cw
 
 ### `rclone`
 
-`pkgs/rclone/default.nix` returns the nixpkgs rclone unchanged when that
-derivation is already at version 1.76.0 or later. Otherwise it overrides
-nixpkgs' derivation with the 1.76.0 source, `vendorHash` and version stamp;
-the remaining build flags stay nixpkgs' own. 1.76.0 is the module's floor
-because it fixed uploads never starting while a dirty file keeps being read.
+`pkgs/rclone/default.nix` is rclone's own release for Linux (amd64), fetched
+from `downloads.rclone.org` by version and checksum; nothing is compiled. The
+release is one static executable, so it is installed unchanged. 1.76.0 is the
+module's floor because it fixed uploads never starting while a dirty file keeps
+being read. To move to a newer release, change `version` and `hash` together.
 
 ```sh
 nix build .#packages.x86_64-linux.rclone

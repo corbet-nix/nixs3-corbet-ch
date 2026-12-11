@@ -21,7 +21,7 @@
         seaweedfs-cw = pkgs.callPackage ./pkgs/seaweedfs-cw { inherit cswd; };
         # the outcome check of an S3 gateway (verify-s3) and the SeaweedFS roll gate: the released binary of the cswd repository
         swfs-tool = pkgs.callPackage ./pkgs/swfs-tool { };
-        # rclone >= 1.76.0 (nixpkgs' own once it ships that), the floor of the rclone volumes
+        # rclone 1.76.0, the floor of the rclone volumes: the upstream release, fetched
         rclone = pkgs.callPackage ./pkgs/rclone { };
       };
 
