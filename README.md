@@ -17,6 +17,7 @@ All outputs target `x86_64-linux`.
 | Output | Content |
 |---|---|
 | `packages.x86_64-linux.seaweedfs-cw` | SeaweedFS 4.51 (`4.51-cw2`) built from upstream source with the two cswd patches, plus `linux_amd64.tar.gz` and its `.sha256`. |
+| `packages.x86_64-linux.swfs-tool` | `swfs-tool` from cswd's `tools/swfs-tool` (its own `Cargo.lock`): `verify-s3`, the outcome check of an S3 gateway, and the gate and rolling apply of a SeaweedFS cluster. |
 | `packages.x86_64-linux.rclone` | rclone, at least 1.76.0 (see below). |
 | `nixosModules.rclone-volumes` | The volumes module described in this document. |
 | `systemManagerModules.rclone-volumes` | The same module file for a distro host managed by [system-manager](https://github.com/numtide/system-manager); see [Other planes](#other-planes). |

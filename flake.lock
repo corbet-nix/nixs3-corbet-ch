@@ -3,11 +3,11 @@
     "cswd": {
       "flake": false,
       "locked": {
-        "lastModified": 1796606688,
-        "narHash": "sha256-u8dfIPkUhIhgQVD2ZUyTmLD8hq8L0Tr6dENoyl0j6vY=",
+        "lastModified": 1796920587,
+        "narHash": "sha256-WpB+LprBrXcBUIN2HEH+HToRwnxbdgiYNJco5Bz4hBo=",
         "ref": "refs/heads/main",
-        "rev": "8f7e9187b273c229420a2db2b9f0039afa7027d0",
-        "revCount": 79,
+        "rev": "d5e1bb84ad7bcc2154944ac380e546e7e27482e9",
+        "revCount": 83,
         "type": "git",
         "url": "https://git.corbet.ch/corbet-infra/cswd.git"
       },
