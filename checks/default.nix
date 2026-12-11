@@ -165,7 +165,7 @@ in
         (expect (failed == [ ]) "the module's own assertions hold")
         (expect (svc.rclone-studio.serviceConfig.TimeoutStartSec == "infinity") "startTimeout reaches the unit")
         (expect (svc.rclone-studio.serviceConfig.Type == "notify" && !svc.rclone-studio.restartIfChanged) "the mount is notify and never restarted by a switch")
-        (expect (svc ? rclone-studio-metrics && !(svc ? rclone-studio-archlxc)) "the metrics writer, and no attach without a container")
+        (expect (svc ? rclone-studio-metrics && !(svc ? rclone-studio-desk)) "the metrics writer, and no attach without a container")
         (expect (lib.hasInfix "rclone-studio-metrics follow studio rclone-studio.service" svc.rclone-studio-metrics.serviceConfig.ExecStart) "the metrics writer follows the mount's journal")
       ];
     in
