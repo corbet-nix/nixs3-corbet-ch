@@ -5,9 +5,9 @@ repositories. It provides:
 
 - a NixOS module that mounts S3 buckets, optionally through an rclone crypt
   layer, as permanent read-write volumes with a persistent VFS cache;
-- a build of SeaweedFS carrying two patches supplied by the
-  [cswd](https://git.corbet.ch/corbet-infra/cswd) repository, together with the
-  reproducible release archive that the cswd role downloads;
+- SeaweedFS carrying two patches, as the release of the
+  [cswd](https://git.corbet.ch/corbet-infra/cswd) repository fetched by version and
+  checksum;
 - rclone 1.76.0, the floor of the module, as the upstream release fetched by version and checksum.
 
 All outputs target `x86_64-linux`.
@@ -16,7 +16,7 @@ All outputs target `x86_64-linux`.
 
 | Output | Content |
 |---|---|
-| `packages.x86_64-linux.seaweedfs-cw` | SeaweedFS 4.51 (`4.51-cw2`) built from upstream source with the two cswd patches, plus `linux_amd64.tar.gz` and its `.sha256`. |
+| `packages.x86_64-linux.seaweedfs-cw` | SeaweedFS 4.51 (`4.51-cw2`): the released static `weed` of the cswd repository (upstream tag with the two cswd patches), fetched by version and checksum. |
 | `packages.x86_64-linux.swfs-tool` | `swfs-tool`, the released static binary of the cswd repository (x86_64 Linux), fetched by version and checksum: `verify-s3`, the outcome check of an S3 gateway, and the gate and rolling apply of a SeaweedFS cluster. |
 | `packages.x86_64-linux.rclone` | rclone 1.76.0, the upstream release (see below). |
 | `nixosModules.rclone-volumes` | The volumes module described in this document. |
@@ -27,18 +27,16 @@ All outputs target `x86_64-linux`.
 
 ### `seaweedfs-cw`
 
-`pkgs/seaweedfs-cw/default.nix` builds SeaweedFS 4.51 (upstream commit
-`153ab668c99731a6d29492bf6c61d0b4fa701101`) with CGO disabled and applies
+`pkgs/seaweedfs-cw/default.nix` is the SeaweedFS release the cswd boxes run,
+fetched from the release of the `cswd` repository by version and checksum;
+nothing is compiled. The release is SeaweedFS 4.51 (upstream commit
+`153ab668c99731a6d29492bf6c61d0b4fa701101`, a static binary with CGO off) with
 `patches/upload-slot-wait-bound.patch` and
-`patches/volume-heartbeat-liveness.patch` from the `cswd` flake input. `weed
-version` reports the upstream commit with the `cw2` patch level.
-
-The derivation also writes `$out/linux_amd64.tar.gz` (containing `weed`,
-`LICENSE` and the two patches, with fixed mtime and owner and gzip without a
-timestamp, so repeated builds have the same digest) and
-`$out/linux_amd64.tar.gz.sha256`. This is the asset the cswd role downloads.
-The binary is stripped of store references to `iana-etc`, `mailcap` and
-`tzdata`.
+`patches/volume-heartbeat-liveness.patch` applied by that repository's release
+run; `weed version` reports the upstream commit with the `cw2` patch level. The
+package installs `bin/weed` and, under `share/seaweedfs-cw/`, the licence and
+the two patches the archive carries. The archive the boxes download is the
+release asset itself.
 
 ```sh
 nix build .#packages.x86_64-linux.seaweedfs-cw
@@ -308,9 +306,9 @@ A crypt volume adds the crypt layer and its two secrets:
 
 ## Integration with other nix* repositories
 
-- Flake inputs: `cswd` (`git+https://git.corbet.ch/corbet-infra/cswd.git`,
-  `flake = false`), which supplies the SeaweedFS patches, and `nixpkgs`
-  (`nixos-unstable`).
+- Flake inputs: `nixpkgs` (`nixos-unstable`). The SeaweedFS and swfs-tool
+  releases are fetched from the cswd repository by version and checksum, not
+  through a flake input.
 - No other `nix*` repository in the family lists this repository as a flake
   input.
 

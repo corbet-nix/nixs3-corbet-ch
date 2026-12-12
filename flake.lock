@@ -1,21 +1,5 @@
 {
   "nodes": {
-    "cswd": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1796920587,
-        "narHash": "sha256-WpB+LprBrXcBUIN2HEH+HToRwnxbdgiYNJco5Bz4hBo=",
-        "ref": "refs/heads/main",
-        "rev": "d5e1bb84ad7bcc2154944ac380e546e7e27482e9",
-        "revCount": 83,
-        "type": "git",
-        "url": "https://git.corbet.ch/corbet-infra/cswd.git"
-      },
-      "original": {
-        "type": "git",
-        "url": "https://git.corbet.ch/corbet-infra/cswd.git"
-      }
-    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1796087880,
@@ -34,7 +18,6 @@
     },
     "root": {
       "inputs": {
-        "cswd": "cswd",
         "nixpkgs": "nixpkgs"
       }
     }
